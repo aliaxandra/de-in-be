@@ -50,5 +50,33 @@ H5P.Blanks=((l,o)=>{var r="ongoing",a="checking",n="showing-solution",i="finishe
                 style=""
                 class="h5p-content lag" data-content-id="1008743847"></div>        
         </div>        
+        <script>
+          // 1. Identify the student
+          const studentName = prompt("Please enter your name:") || "Anonymous";
+
+          // 2. Listen for H5P completion & score events
+          H5P.externalDispatcher.on('xAPI', function (event) {
+            const statement = event.data.statement;
+
+            // Trigger only when a test/task is completed or answered with a score
+            if (statement.result && statement.result.completion) {
+              const payload = {
+                student: studentName,
+                activity: statement.object.definition.name['en-US'] || 'H5P Activity',
+                score: event.getScore(),
+                maxScore: event.getMaxScore(),
+                timestamp: new Date().toISOString()
+              };
+
+              // 3. Send payload to your free webhook endpoint (e.g., Google Apps Script)
+              fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+            }
+          });
+        </script>
     </body>
 </html>
