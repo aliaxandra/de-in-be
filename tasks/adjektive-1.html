@@ -5559,87 +5559,81 @@
     H5P.externalDispatcher.on('xAPI', function (event) {
       const statement = event.data.statement;
 
-      // Trigger only when the student finishes/checks answers
+      // Listen for answered / completed events
       if (statement.result && statement.result.completion) {
-        
-        // Target the container that holds ONLY the sentences (skips headers/instructions)
-        const contentArea = document.querySelector('.h5p-question-content') || document.querySelector('.h5p-blanks');
-        if (!contentArea) return;
+        setTimeout(() => {
+          const sentenceGroups = document.querySelectorAll('.h5p-question-content div[role="group"]');
+          if (!sentenceGroups || sentenceGroups.length === 0) return;
 
-        // Find all individual sentence lines (groups or paragraphs)
-        let sentenceNodes = contentArea.querySelectorAll('div[role="group"]');
-        if (sentenceNodes.length === 0) {
-          sentenceNodes = contentArea.querySelectorAll('p');
-        }
+          let accumulatedText = "";
+          let errorRanges = [];
 
-        let errorLines = [];
-        let errorRanges = [];
-        let totalLength = 0;
+          sentenceGroups.forEach(group => {
+            // Check if this specific sentence contains any mistakes
+            const wrongElements = group.querySelectorAll('.h5p-wrong');
+            if (wrongElements.length === 0) {
+              return; // Skip correct sentences entirely
+            }
 
-        sentenceNodes.forEach(item => {
-          // Must contain at least one input field and at least one wrong answer
-          const hasInput = item.querySelector('.h5p-input-wrapper, input.h5p-text-input');
-          const hasWrong = item.querySelector('.h5p-wrong, input.h5p-wrong');
+            const p = group.querySelector('p');
+            if (!p) return;
 
-          if (hasInput && hasWrong) {
-            let lineText = "";
+            // Add newline if there's already a line before this
+            if (accumulatedText.length > 0) {
+              accumulatedText += "\n";
+            }
 
-            // Extract text and student answers from the paragraph
-            const p = item.querySelector('p') || item;
+            let currentLine = "";
+
             p.childNodes.forEach(node => {
               if (node.nodeType === Node.TEXT_NODE) {
-                lineText += node.textContent;
+                currentLine += node.textContent;
               } else if (node.nodeType === Node.ELEMENT_NODE) {
                 if (node.classList.contains('hidden-but-read')) return;
 
                 const input = node.querySelector('input') || (node.tagName === 'INPUT' ? node : null);
                 if (input) {
-                  const val = input.value.trim() === '' ? '___' : input.value;
+                  const val = (input.value !== undefined && input.value.trim() !== '') ? input.value : '___';
                   const isWrong = node.classList.contains('h5p-wrong') || input.classList.contains('h5p-wrong');
 
-                  const startIdx = totalLength + lineText.length;
+                  const startIdx = accumulatedText.length + currentLine.length;
                   const endIdx = startIdx + val.length;
 
-                  lineText += val;
+                  currentLine += val;
 
                   if (isWrong) {
                     errorRanges.push({ start: startIdx, end: endIdx });
                   }
                 } else {
-                  lineText += node.textContent || '';
+                  currentLine += node.textContent || '';
                 }
               }
             });
 
-            // Clean up whitespaces inside the line
-            lineText = lineText.replace(/[\u00A0\s]+/g, ' ').trim();
+            // Clean up non-breaking spaces and duplicate whitespaces within the line
+            currentLine = currentLine.replace(/[\u00A0\s]+/g, ' ').trim();
+            accumulatedText += currentLine;
+          });
 
-            if (lineText.length > 0) {
-              errorLines.push(lineText);
-              // +1 accounts for the '\n' separator in the multiline cell
-              totalLength += lineText.length + 1;
-            }
-          }
-        });
+          const finalOutput = accumulatedText.length > 0 ? accumulatedText : "All answers correct!";
 
-        const finalOutput = errorLines.length > 0 ? errorLines.join('\n') : "All answers correct!";
+          const payload = {
+            timestamp: new Date().toISOString(),
+            student: studentName,
+            activity: statement.object.definition.name ? (statement.object.definition.name['en-US'] || 'H5P Activity') : 'H5P Activity',
+            score: event.getScore(),
+            maxScore: event.getMaxScore(),
+            sentence: finalOutput,
+            errors: accumulatedText.length > 0 ? errorRanges : []
+          };
 
-        const payload = {
-          timestamp: new Date().toISOString(),
-          student: studentName,
-          activity: statement.object.definition.name ? (statement.object.definition.name['en-US'] || 'H5P Activity') : 'H5P Activity',
-          score: event.getScore(),
-          maxScore: event.getMaxScore(),
-          sentence: finalOutput,
-          errors: errorLines.length > 0 ? errorRanges : []
-        };
-
-        fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+          fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+        }, 100);
       }
     });
   </script>
