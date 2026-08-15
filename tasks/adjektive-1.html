@@ -5559,67 +5559,87 @@
     H5P.externalDispatcher.on('xAPI', function (event) {
       const statement = event.data.statement;
 
-      // Listen for answered / completed events with response data
-      if (statement.result && statement.result.response !== undefined) {
-        const verb = statement.verb.id;
-        const isAnsweredOrCompleted = verb.endsWith('answered') || verb.endsWith('completed');
+      // Trigger only when the student finishes/checks answers
+      if (statement.result && statement.result.completion) {
+        
+        // Target the container that holds ONLY the sentences (skips headers/instructions)
+        const contentArea = document.querySelector('.h5p-question-content') || document.querySelector('.h5p-blanks');
+        if (!contentArea) return;
 
-        if (isAnsweredOrCompleted) {
-          const fullDesc = statement.object.definition.description ?
-            (statement.object.definition.description['en-US'] || Object.values(statement.object.definition.description)[0]) : '';
-
-          // Clean up H5P placeholder markdown/HTML to get raw template
-          const rawTemplate = fullDesc.replace(/<[^>]*>?/gm, '');
-          const studentResponses = (statement.result.response || '').split('[,]');
-          const correctPatterns = statement.object.definition.correctResponsesPattern ?
-            statement.object.definition.correctResponsesPattern[0].split('[,]') : [];
-
-          // Build the completed sentence and track error ranges
-          let renderedSentence = "";
-          let errorIndices = [];
-          const parts = rawTemplate.split(/_{2,}|(___\d+___)|\[\.\.\.\]/);
-
-          let partIdx = 0;
-          let responseIdx = 0;
-
-          // Fallback for simple template replacement
-          renderedSentence = rawTemplate;
-          studentResponses.forEach((ans, i) => {
-            const userAns = ans.trim();
-            const isCorrect = correctPatterns[i] ? correctPatterns[i].includes(userAns) : true;
-
-            // Find placeholder and replace with user answer
-            const targetPlaceholder = /_{2,}|\[\.\.\.\]|(___\d+___)/;
-            const match = renderedSentence.match(targetPlaceholder);
-
-            if (match) {
-              const start = match.index;
-              const end = start + userAns.length;
-              renderedSentence = renderedSentence.replace(targetPlaceholder, userAns);
-
-              if (!isCorrect && userAns.length > 0) {
-                errorIndices.push({ start: start, end: end });
-              }
-            }
-          });
-
-          const payload = {
-            timestamp: new Date().toISOString(),
-            student: studentName,
-            activity: statement.object.definition.name ? (statement.object.definition.name['en-US'] || 'H5P Activity') : 'H5P Activity',
-            score: event.getScore(),
-            maxScore: event.getMaxScore(),
-            sentence: renderedSentence,
-            errors: errorIndices // Array of {start, end} to color red
-          };
-
-          fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
+        // Find all individual sentence lines (groups or paragraphs)
+        let sentenceNodes = contentArea.querySelectorAll('div[role="group"]');
+        if (sentenceNodes.length === 0) {
+          sentenceNodes = contentArea.querySelectorAll('p');
         }
+
+        let errorLines = [];
+        let errorRanges = [];
+        let totalLength = 0;
+
+        sentenceNodes.forEach(item => {
+          // Must contain at least one input field and at least one wrong answer
+          const hasInput = item.querySelector('.h5p-input-wrapper, input.h5p-text-input');
+          const hasWrong = item.querySelector('.h5p-wrong, input.h5p-wrong');
+
+          if (hasInput && hasWrong) {
+            let lineText = "";
+
+            // Extract text and student answers from the paragraph
+            const p = item.querySelector('p') || item;
+            p.childNodes.forEach(node => {
+              if (node.nodeType === Node.TEXT_NODE) {
+                lineText += node.textContent;
+              } else if (node.nodeType === Node.ELEMENT_NODE) {
+                if (node.classList.contains('hidden-but-read')) return;
+
+                const input = node.querySelector('input') || (node.tagName === 'INPUT' ? node : null);
+                if (input) {
+                  const val = input.value.trim() === '' ? '___' : input.value;
+                  const isWrong = node.classList.contains('h5p-wrong') || input.classList.contains('h5p-wrong');
+
+                  const startIdx = totalLength + lineText.length;
+                  const endIdx = startIdx + val.length;
+
+                  lineText += val;
+
+                  if (isWrong) {
+                    errorRanges.push({ start: startIdx, end: endIdx });
+                  }
+                } else {
+                  lineText += node.textContent || '';
+                }
+              }
+            });
+
+            // Clean up whitespaces inside the line
+            lineText = lineText.replace(/[\u00A0\s]+/g, ' ').trim();
+
+            if (lineText.length > 0) {
+              errorLines.push(lineText);
+              // +1 accounts for the '\n' separator in the multiline cell
+              totalLength += lineText.length + 1;
+            }
+          }
+        });
+
+        const finalOutput = errorLines.length > 0 ? errorLines.join('\n') : "All answers correct!";
+
+        const payload = {
+          timestamp: new Date().toISOString(),
+          student: studentName,
+          activity: statement.object.definition.name ? (statement.object.definition.name['en-US'] || 'H5P Activity') : 'H5P Activity',
+          score: event.getScore(),
+          maxScore: event.getMaxScore(),
+          sentence: finalOutput,
+          errors: errorLines.length > 0 ? errorRanges : []
+        };
+
+        fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
       }
     });
   </script>
