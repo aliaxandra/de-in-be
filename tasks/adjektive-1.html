@@ -51,30 +51,72 @@ H5P.Blanks=((l,o)=>{var r="ongoing",a="checking",n="showing-solution",i="finishe
                 class="h5p-content lag" data-content-id="1008743847"></div>        
         </div>        
         <script>
-          // 1. Identify the student
           const studentName = prompt("Please enter your name:") || "Anonymous";
 
-          // 2. Listen for H5P completion & score events
           H5P.externalDispatcher.on('xAPI', function (event) {
             const statement = event.data.statement;
 
-            // Trigger only when a test/task is completed or answered with a score
-            if (statement.result && statement.result.completion) {
-              const payload = {
-                student: studentName,
-                activity: statement.object.definition.name['en-US'] || 'H5P Activity',
-                score: event.getScore(),
-                maxScore: event.getMaxScore(),
-                timestamp: new Date().toISOString()
-              };
+            // Listen for answered / completed events with response data
+            if (statement.result && statement.result.response !== undefined) {
+              const verb = statement.verb.id;
+              const isAnsweredOrCompleted = verb.endsWith('answered') || verb.endsWith('completed');
 
-              // 3. Send payload to your free webhook endpoint (e.g., Google Apps Script)
-              fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
-                method: 'POST',
-                mode: 'no-cors',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
+              if (isAnsweredOrCompleted) {
+                const fullDesc = statement.object.definition.description ? 
+                                 (statement.object.definition.description['en-US'] || Object.values(statement.object.definition.description)[0]) : '';
+                
+                // Clean up H5P placeholder markdown/HTML to get raw template
+                const rawTemplate = fullDesc.replace(/<[^>]*>?/gm, ''); 
+                const studentResponses = (statement.result.response || '').split('[,]');
+                const correctPatterns = statement.object.definition.correctResponsesPattern ? 
+                                        statement.object.definition.correctResponsesPattern[0].split('[,]') : [];
+
+                // Build the completed sentence and track error ranges
+                let renderedSentence = "";
+                let errorIndices = [];
+                const parts = rawTemplate.split(/_{2,}|(___\d+___)|\[\.\.\.\]/);
+                
+                let partIdx = 0;
+                let responseIdx = 0;
+
+                // Fallback for simple template replacement
+                renderedSentence = rawTemplate;
+                studentResponses.forEach((ans, i) => {
+                  const userAns = ans.trim();
+                  const isCorrect = correctPatterns[i] ? correctPatterns[i].includes(userAns) : true;
+                  
+                  // Find placeholder and replace with user answer
+                  const targetPlaceholder = /_{2,}|\[\.\.\.\]|(___\d+___)/;
+                  const match = renderedSentence.match(targetPlaceholder);
+                  
+                  if (match) {
+                    const start = match.index;
+                    const end = start + userAns.length;
+                    renderedSentence = renderedSentence.replace(targetPlaceholder, userAns);
+                    
+                    if (!isCorrect && userAns.length > 0) {
+                      errorIndices.push({ start: start, end: end });
+                    }
+                  }
+                });
+
+                const payload = {
+                  timestamp: new Date().toISOString(),
+                  student: studentName,
+                  activity: statement.object.definition.name ? (statement.object.definition.name['en-US'] || 'H5P Activity') : 'H5P Activity',
+                  score: event.getScore(),
+                  maxScore: event.getMaxScore(),
+                  sentence: renderedSentence,
+                  errors: errorIndices // Array of {start, end} to color red
+                };
+
+                fetch('https://script.google.com/macros/s/AKfycbxYO3hPHztkvA9ntt7Odr9CeqKUS461HS8PI4rwU8cyio3f0TDIAJ4XTcaXeCSscWgZbg/exec', {
+                  method: 'POST',
+                  mode: 'no-cors',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload)
+                });
+              }
             }
           });
         </script>
